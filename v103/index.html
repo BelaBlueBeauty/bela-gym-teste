@@ -8300,6 +8300,116 @@ const v103PreviousGo=goTo;goTo=function(p){v103ToggleMore(false);v103PreviousGo(
 v103SyncNav();document.addEventListener('keydown',e=>{if(e.key==='Escape')v103ToggleMore(false)});
 if(window.visualViewport){const v103VV=()=>{const focused=document.activeElement;const typing=focused&&/^(INPUT|TEXTAREA|SELECT)$/.test(focused.tagName)&&!['checkbox','radio','file','button'].includes(focused.type);document.body.classList.toggle('v103-keyboard',Boolean(typing&&window.innerHeight-window.visualViewport.height>120));};window.visualViewport.addEventListener('resize',v103VV);document.addEventListener('focusin',v103VV);document.addEventListener('focusout',()=>setTimeout(v103VV,100));}
 </script>
+<script>
+// Called after the original V103 navigation and chat renderers are installed.
+function connectTestGroup(endpoint, publishableKey) {
+  const element=id=>document.getElementById(id);
+  const panel=element('v94-chat'), feed=element('v94ChatFeed'), form=element('v94ChatForm');
+  const notice=panel.querySelector('.v97-chat-notice');
+  const sessionKey='v103-group-session:'+new URL(endpoint).host;
+  const stateKey=sessionKey+':joined';
+  let session=localStorage.getItem(sessionKey);
+  if(!session){session=crypto.randomUUID();localStorage.setItem(sessionKey,session)}
+  let joined=localStorage.getItem(stateKey)==='1', after=0, busy=false, reply=null, retry=null;
+  const byId=new Map();
+  const joinForm=document.createElement('form');
+  joinForm.className='v94-compose';
+  joinForm.innerHTML='<input aria-label="Convite da comunidade" placeholder="Convite da comunidade" type="password" autocomplete="off" required maxlength="100"><button class="v94-primary" type="submit">Entrar no grupo</button>';
+  notice.after(joinForm);
+  const status=document.createElement('small');status.setAttribute('role','status');joinForm.after(status);
+  const history=document.createElement('details');
+  const summary=document.createElement('summary');summary.textContent='Conversa antiga neste aparelho';history.append(summary);
+  panel.append(history);
+  for(const old of v94Data.chat||[]){
+    const block=document.createElement('div');block.className='v94-bubble';
+    if(old.text)block.append(document.createTextNode(old.text));
+    if(old.photo?.startsWith('data:image/')){const img=document.createElement('img');img.src=old.photo;img.alt='Foto do histórico local';block.append(img)}
+    history.append(block);
+  }
+  history.hidden=history.children.length===1;
+  function controls(){
+    notice.textContent=joined?'Grupo de teste · As mensagens e fotos enviadas aqui aparecem para os integrantes.':'Use o convite do teste para participar da conversa.';
+    joinForm.hidden=joined;joinForm.style.display=joined?'none':'';
+    form.hidden=!joined;form.style.display=joined?'':'none';
+    if(!joined)feed.replaceChildren();
+  }
+  async function api(operation,data={}){
+    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json',apikey:publishableKey},body:JSON.stringify({operation,session_token:session,data}),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(15000)});
+    if(!response.ok){
+      if(response.status===401||response.status===403){joined=false;localStorage.removeItem(stateKey);after=0;byId.clear();controls();throw Error('Confira o convite e entre no grupo.')}
+      throw Error('Não foi possível conectar ao grupo. Tente novamente.');
+    }
+    return response.json();
+  }
+  function clearReply(){
+    reply=null;const bar=element('v97ReplyBar');bar.replaceChildren();bar.hidden=true;
+  }
+  function selectReply(row){
+    reply=row.id;const bar=element('v97ReplyBar');
+    bar.replaceChildren(v94Text('span','Respondendo a '+row.name+' · '+(row.text||'Foto').slice(0,140)));
+    const cancel=v94Text('button','×');cancel.type='button';cancel.onclick=clearReply;bar.append(cancel);bar.hidden=false;element('v94ChatText').focus();
+  }
+  function render(){
+    if(!joined)return;
+    const bottom=feed.scrollHeight-feed.scrollTop-feed.clientHeight<48;
+    feed.replaceChildren();
+    if(!byId.size)feed.append(v94Text('p','Nenhuma mensagem ainda. Envie a primeira foto ou mensagem.','v97-empty-chat'));
+    for(const row of byId.values()){
+      const bubble=v94Text('div','','v94-bubble');bubble.dataset.messageId=String(row.id);
+      bubble.append(v94Text('small',row.name+' · '+new Date(row.created).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})));
+      if(row.reply)bubble.append(v94Text('div',row.reply.name+': '+row.reply.text,'v97-reply-quote'));
+      if(row.text)bubble.append(v94Text('p',row.text));
+      if(row.photo){const img=document.createElement('img');img.src=row.photo;img.alt='Foto compartilhada na comunidade';bubble.append(img)}
+      const button=v94Text('button','Responder','v97-reply');button.type='button';button.onclick=()=>selectReply(row);bubble.append(button);feed.append(bubble);
+    }
+    if(bottom)feed.scrollTop=feed.scrollHeight;
+  }
+  const active=()=>document.body.dataset.currentPage==='comunidade'&&!document.hidden;
+  async function refresh(){
+    if(!joined||busy||!active())return;
+    busy=true;
+    try{
+      const rows=await api('list',{after});
+      if(rows.length){for(const row of rows){byId.set(row.id,row);after=Math.max(after,row.id)}render()}
+      else if(!feed.childElementCount)render();
+      if(status.dataset.kind==='sync'){status.textContent='';status.dataset.kind=''}
+    }catch(e){status.dataset.kind='sync';status.textContent=e.message}
+    finally{busy=false}
+  }
+  joinForm.onsubmit=async event=>{
+    event.preventDefault();const input=joinForm.querySelector('input'),button=joinForm.querySelector('button');
+    const name=String(state.name||bb.profile.name||'').trim().slice(0,60);
+    if(!name||!state.onboardingComplete){status.textContent='Conclua seu cadastro na demonstração antes de entrar.';return}
+    button.disabled=true;
+    try{await api('join',{invite:input.value.trim(),name});input.value='';joined=true;localStorage.setItem(stateKey,'1');controls();status.textContent='';render();await refresh()}
+    catch(e){status.textContent=e.message}finally{button.disabled=false}
+  };
+  form.addEventListener('submit',async event=>{
+    event.preventDefault();event.stopImmediatePropagation();
+    if(!joined)return;
+    const textInput=element('v94ChatText'),fileInput=element('v94ChatPhoto'),btn=form.querySelector('button');
+    const text=textInput.value.trim(),file=fileInput.files[0];
+    if((!text&&!file)||btn.disabled)return;
+    btn.disabled=true;textInput.disabled=true;fileInput.disabled=true;status.dataset.kind='send';
+    try{
+      if(file&&(!file.type.startsWith('image/')||file.size>12*1024*1024))throw Error('Escolha uma imagem de até 12 MB.');
+      const photo=file?await imageData(file,450):'';
+      if(photo.length>240000)throw Error('Escolha uma foto menor para enviar.');
+      const draft=JSON.stringify([text,photo,reply]);
+      if(retry?.draft!==draft)retry={draft,id:crypto.randomUUID()};
+      await api('post',{requestId:retry.id,text,photo,replyTo:reply});retry=null;
+      textInput.value='';fileInput.value='';element('v94ChatFile').textContent='';clearReply();status.textContent='';await refresh();
+    }catch(e){status.textContent=e.message||'Falha ao enviar. Tente novamente.'}
+    finally{btn.disabled=false;textInput.disabled=false;fileInput.disabled=false}
+  },true);
+  v94ChatRender=()=>{if(active())void refresh()};
+  controls();if(joined)render();
+  window.addEventListener('online',refresh);document.addEventListener('visibilitychange',refresh);setInterval(refresh,4500);
+}
+
+
+connectTestGroup("https://irlivzveyfkjnfrnqxzh.supabase.co/rest/v1/rpc/v103_community","sb_publishable_3rc931aa0gdwB-y_oddjxQ_xJEXcOVQ");
+</script>
 <script>if(window.isSecureContext&&"serviceWorker" in navigator){window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(error=>console.error("Falha ao instalar a PWA",error)))}</script>
 </body>
 </html>

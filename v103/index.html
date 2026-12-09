@@ -2286,6 +2286,7 @@ body.v103-keyboard #mobileNav{visibility:hidden!important}body.v103-keyboard #v1
 <div class="card hidden" id="journeyEditor" style="margin-top:8px;box-shadow:none">
 <div class="form">
 <div class="field"><label>Seu nome</label><input id="journeyNameInput" placeholder="Digite seu nome"/></div>
+<div class="field"><label for="journeyBirthDate">Data de nascimento (opcional)</label><input id="journeyBirthDate" type="date" min="1900-01-01"/></div>
 <div class="field"><label>Data de início</label><input id="journeyStartInput" type="date"/></div>
 <div class="field"><label>Altura (cm)</label><input id="journeyHeightInput" max="230" min="100" type="number"/></div>
 <div class="field"><label>Peso inicial (kg)</label><input id="journeyInitialInput" step="0.1" type="number"/></div>
@@ -2725,8 +2726,14 @@ body.v103-keyboard #mobileNav{visibility:hidden!important}body.v103-keyboard #v1
 </section>
 <section class="onboarding-page" data-first-step="3">
 <div class="onboarding-question-icon">📅</div>
-<h3>Quando começou seu desafio?</h3>
-<p>Essa data marca o início da sua Jornada no Wellness.</p>
+<h3>Quando você nasceu?</h3>
+<div class="field"><label for="birthDay">Data de nascimento (opcional)</label>
+<div class="date-parts">
+<select id="birthDay" aria-label="Dia de nascimento" autocomplete="bday-day"></select>
+<select id="birthMonth" aria-label="Mês de nascimento" autocomplete="bday-month"></select>
+<select id="birthYear" aria-label="Ano de nascimento" autocomplete="bday-year"></select>
+</div></div>
+<p>A data de início abaixo marca o começo da sua jornada.</p>
 <div class="field">
 <label>Data de início</label>
 <input id="firstJourneyStart" type="hidden"/>
@@ -2834,7 +2841,50 @@ body.v103-keyboard #mobileNav{visibility:hidden!important}body.v103-keyboard #v1
 </div>
 <div class="toast" id="toast"></div>
 <script>
-const KEY='belaBlueWellnessCompleteV14';
+const legacyProfileKey='belaBlueWellnessCompleteV14';
+const KEY='belaBlueWellnessV103Profile';
+try{
+  if(localStorage.getItem(KEY)===null){
+    const previous=localStorage.getItem(legacyProfileKey);
+    if(previous!==null)localStorage.setItem(KEY,previous);
+  }
+}catch(error){console.warn('Não foi possível migrar o cadastro local.',error)}
+function createSharedRecord(key,initial){
+  const defaults=structuredClone(initial);
+  let baseline=defaults;
+  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+  function merge(base,local,latest){
+    if(equal(local,base))return latest;
+    if(equal(latest,base))return local;
+    if(!object(base)||!object(local)||!object(latest))return local;
+    const result={...latest};
+    for(const field of new Set([...Object.keys(base),...Object.keys(local)])){
+      if(equal(base[field],local[field]))continue;
+      if(Object.hasOwn(local,field))result[field]=merge(base[field],local[field],latest[field]);
+      else delete result[field];
+    }
+    return result;
+  }
+  function current(){const stored=localStorage.getItem(key);return stored===null?null:JSON.parse(stored)}
+  return {
+    save(local){
+      const latest=current();
+      const next=latest===null?local:merge(baseline,local,{...defaults,...latest});
+      if(!equal(next,latest))localStorage.setItem(key,JSON.stringify(next));
+      baseline=structuredClone(next);
+      return equal(next,local)?local:next;
+    },
+    refresh(local){
+      const stored=current();
+      if(stored===null)return local;
+      const latest={...defaults,...stored};
+      const next=merge(baseline,local,latest);
+      baseline=structuredClone(latest);
+      return next;
+    }
+  };
+}
 const DAYS=[
   ['seg','Segunda','SEG'],['ter','Terça','TER'],['qua','Quarta','QUA'],['qui','Quinta','QUI'],['sex','Sexta','SEX'],['sab','Sábado','SÁB'],['dom','Domingo','DOM']
 ];
@@ -2862,10 +2912,11 @@ const defaultState={
   aiHistory:[],examRecords:[],mealPhotoHistory:[],shoppingChecks:{}
 };
 let state=loadState();
+const profileRecord=createSharedRecord(KEY,state);
 // Migração V38: remove o antigo nome padrão que vinha gravado nas versões anteriores.
-if(state.name==='Jhenny'){
+if(!state.onboardingComplete&&state.name==='Jhenny'){
   state.name='';
-  try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}
+  persist();
 }
 let selectedDay=todayDayKey();
 let selectedProductGoal='Todos';
@@ -2875,7 +2926,7 @@ let activeChat='Ana';
 function clone(o){return JSON.parse(JSON.stringify(o))}
 function loadState(){
   try{
-    const raw=JSON.parse(localStorage.getItem(KEY)||'null');
+    const raw=JSON.parse(localStorage.getItem(KEY)??localStorage.getItem(legacyProfileKey)??'null');
     if(!raw)return clone(defaultState);
     return {
       ...clone(defaultState),...raw,
@@ -2894,7 +2945,7 @@ function loadState(){
     };
   }catch(e){return clone(defaultState)}
 }
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){console.warn(e)}}
+function persist(){try{state=profileRecord.save(state)}catch(e){console.warn(e)}}
 function saveAndRender(){persist();renderAll()}
 
 function openProductExternal(url){
@@ -3095,7 +3146,7 @@ function isoFromDateParts(dayId,monthId,yearId){
 function syncFirstStartDate(){
   const iso=isoFromDateParts('firstStartDay','firstStartMonth','firstStartYear');
   document.getElementById('firstJourneyStart').value=iso;
-  if(iso&&iso<=todayISO())setTimeout(()=>nextFirstRunStep(),180);
+
 }
 function syncJourneyEditorDate(){
   document.getElementById('journeyStartInput').value=isoFromDateParts('journeyStartDay','journeyStartMonth','journeyStartYear');
@@ -3106,7 +3157,7 @@ const FIRST_RUN_STEPS=[
   {name:'Seu nome',input:'firstName'},
   {name:'Sexo',input:'firstGender'},
   {name:'Altura',input:'firstHeight'},
-  {name:'Início do desafio',input:'firstJourneyStart'},
+  {name:'Nascimento e início da jornada',input:'firstJourneyStart'},
   {name:'Peso inicial',input:'firstInitialWeight'},
   {name:'Peso atual',input:'firstCurrentWeight'},
   {name:'Meta de peso',input:'firstGoalWeight'}
@@ -3151,6 +3202,9 @@ function firstRunValidateStep(step=firstRunStep){
     if(!h||h<100||h>230){toast('Informe uma altura válida.');return false}
   }
   if(step===3){
+    const hasBirthPart=['birthDay','birthMonth','birthYear'].some(id=>document.getElementById(id).value);
+    const birth=isoFromDateParts('birthDay','birthMonth','birthYear');
+    if(hasBirthPart&&(!birth||birth>todayISO())){toast('Escolha uma data de nascimento válida até hoje.');return false}
     const start=document.getElementById('firstJourneyStart').value;if(!start){toast('Escolha dia, mês e ano do início.');return false}if(start>todayISO()){toast('A data de início não pode estar no futuro.');return false}
   }
   if(step===4){
@@ -3209,8 +3263,10 @@ function openFirstRun(){
   document.getElementById('firstName').value=state.name||'';
   document.getElementById('firstGender').value=profileGender();
   document.getElementById('firstHeight').value=state.height?String(state.height).replace('.',','):'';
-  document.getElementById('firstJourneyStart').value=state.journeyStart||'';
-  populateDateParts('firstStartDay','firstStartMonth','firstStartYear',state.journeyStart||'');
+  populateDateParts('birthDay','birthMonth','birthYear',state.birthDate||'',1900);
+  const start=state.journeyStart||todayISO();
+  document.getElementById('firstJourneyStart').value=start;
+  populateDateParts('firstStartDay','firstStartMonth','firstStartYear',start,1900);
   document.getElementById('firstInitialWeight').value=state.initialWeight?String(state.initialWeight).replace('.',','):'';
   const cw=currentWeight();
   document.getElementById('firstCurrentWeight').value=cw?String(cw).replace('.',','):'';
@@ -3235,6 +3291,7 @@ function completeFirstRun(){
   state.gender=gender;
   state.height=Math.round(height*10)/10;
   state.journeyStart=journeyStart;
+  state.birthDate=isoFromDateParts('birthDay','birthMonth','birthYear');
   state.initialWeight=initial;
   state.goalWeight=goal;
   state.calorieGoal=suggestedCalories(state.diet.goal,gender);state.calorieGoalCustom=false;
@@ -3733,12 +3790,14 @@ function renderJourney(){
 }
 function toggleJourneyEditor(){
   const p=document.getElementById('journeyEditor');p.classList.toggle('hidden');
-  if(!p.classList.contains('hidden')){document.getElementById('journeyNameInput').value=state.name||'';document.getElementById('journeyStartInput').value=state.journeyStart||'';populateDateParts('journeyStartDay','journeyStartMonth','journeyStartYear',state.journeyStart||'');document.getElementById('journeyHeightInput').value=state.height||'';document.getElementById('journeyInitialInput').value=state.initialWeight||'';document.getElementById('journeyGoalInput').value=state.goalWeight||''}
+  if(!p.classList.contains('hidden')){document.getElementById('journeyBirthDate').max=todayISO();document.getElementById('journeyBirthDate').value=state.birthDate||'';document.getElementById('journeyNameInput').value=state.name||'';document.getElementById('journeyStartInput').value=state.journeyStart||'';populateDateParts('journeyStartDay','journeyStartMonth','journeyStartYear',state.journeyStart||'');document.getElementById('journeyHeightInput').value=state.height||'';document.getElementById('journeyInitialInput').value=state.initialWeight||'';document.getElementById('journeyGoalInput').value=state.goalWeight||''}
 }
 function saveJourney(){
   const personalName=document.getElementById('journeyNameInput').value.trim();
   if(!personalName){toast('Digite seu nome para salvar sua jornada.');return}
-  const journeyStart=document.getElementById('journeyStartInput').value;if(journeyStart&&journeyStart>todayISO()){toast('A data de início não pode estar no futuro.');return}state.name=personalName;state.journeyStart=journeyStart;applyGenderTheme(state.gender);
+  const birthInput=document.getElementById('journeyBirthDate');
+  if(!birthInput.reportValidity())return;
+  const journeyStart=document.getElementById('journeyStartInput').value;if(journeyStart&&journeyStart>todayISO()){toast('A data de início não pode estar no futuro.');return}state.name=personalName;state.birthDate=birthInput.value;state.journeyStart=journeyStart;applyGenderTheme(state.gender);
   state.height=parseDecimalValue(document.getElementById('journeyHeightInput').value)||null;state.initialWeight=parseDecimalValue(document.getElementById('journeyInitialInput').value)||null;state.goalWeight=parseDecimalValue(document.getElementById('journeyGoalInput').value)||null;
   if(state.journeyStart&&state.initialWeight){
     const x=state.weights.find(w=>w.date===state.journeyStart);if(x)x.value=state.initialWeight;else state.weights.push({date:state.journeyStart,value:state.initialWeight});
@@ -8025,8 +8084,11 @@ function init(){
   }
   if(!Object.keys(state.workoutPlan).length)autoBuildWorkouts();
 }
-window.addEventListener('pagehide',persist);
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')persist()});
+window.addEventListener('storage',event=>{
+  if(event.key!==KEY||!event.newValue)return;
+  state=profileRecord.refresh(state);
+  if(state.onboardingComplete)document.getElementById('firstRunModal').classList.remove('show');
+});
 window.addEventListener('resize',()=>{if(document.getElementById('weightPanel')&&!document.getElementById('weightPanel').classList.contains('hidden'))drawWeightChart()});
 const mobileNavEl=document.getElementById('mobileNav');
 if(mobileNavEl)mobileNavEl.addEventListener('scroll',()=>{
@@ -8070,7 +8132,9 @@ const bbTexts=[
 ['Você construiu uma rotina.','21 dias são o início de uma jornada. Celebre seu compromisso, registre o que aprendeu e planeje o próximo passo.']];
 let bb={profile:{},days:{},measures:{},photos:{},posts:[],questions:[],content:{},settings:{place:'Academia',level:'Iniciante',goal:'Definição corporal geral',reminder:'07:00',productReminder:'08:00',trainReminder:'18:00',notify:false}};
 try{const r=JSON.parse(localStorage.getItem(bbKey)||'null');if(r)bb={...bb,...r,settings:{...bb.settings,...r.settings}}}catch(e){}
-function bbSave(){try{localStorage.setItem(bbKey,JSON.stringify(bb));return true}catch(e){alert('Não foi possível salvar. O armazenamento local pode estar cheio.');return false}}
+const challengeRecord=createSharedRecord(bbKey,bb);
+window.addEventListener('storage',e=>{if(e.key===bbKey&&e.newValue)bb=challengeRecord.refresh(bb)});
+function bbSave(){try{bb=challengeRecord.save(bb);return true}catch(e){alert('Não foi possível salvar. O armazenamento local pode estar cheio.');return false}}
 function bbToday(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 function bbActual(){return Math.round((Date.parse(bbToday())-Date.parse(bbStart))/86400000)+1}
 let bbDay=Math.max(1,Math.min(21,bbActual()));
@@ -8137,7 +8201,9 @@ const v94Key='belaBlueCheckinsV94';let v94Data={entries:[],chat:[]};try{const q=
 const v94$=id=>document.getElementById(id);const v94Dates=Array.from({length:21},(_,i)=>new Date(Date.UTC(2026,11,14+i)).toISOString().slice(0,10));let v94Selected=v94Dates[0],v94View='feed';
 function v94Today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())}
 function v94Fmt(d){return d.split('-').reverse().join('/')}
-function v94Save(){try{localStorage.setItem(v94Key,JSON.stringify(v94Data));return true}catch(e){alert('Espaço local insuficiente. Tente uma foto menor.');return false}}
+const checkinRecord=createSharedRecord(v94Key,v94Data);
+window.addEventListener('storage',e=>{if(e.key===v94Key&&e.newValue)v94Data=checkinRecord.refresh(v94Data)});
+function v94Save(){try{v94Data=checkinRecord.save(v94Data);return true}catch(e){alert('Espaço local insuficiente. Tente uma foto menor.');return false}}
 function v94Text(tag,str,cls){let e=document.createElement(tag);e.textContent=str;if(cls)e.className=cls;return e}
 function v94RenderEntries(el,entries){if(!el)return;el.replaceChildren();if(!entries.length){el.append(v94Text('p','Nenhum check-in por enquanto. Seu próximo passo começa aqui.','v94-muted'));return}entries.forEach(r=>{let div=document.createElement('div');div.className='v94-entry';if(r.photo){let img=document.createElement('img');img.src=r.photo;img.alt='Foto do check-in';img.onclick=()=>{let w=window.open();if(w){let i=w.document.createElement('img');i.src=r.photo;i.style.maxWidth='100%';w.document.body.append(i)}};div.append(img)}else div.append(v94Text('div','✓','v94-thumb'));let c=document.createElement('div');c.className='v94-entry-content';c.append(v94Text('b',r.category),v94Text('small',`${bb.profile.name||'Você'} · ${v94Fmt(r.date)}${r.preview?' · Prévia':''}`));if(r.details)c.append(v94Text('p',v96Summary(r.details),'v96-entry-summary'));if(r.caption)c.append(v94Text('p',r.caption));div.append(c);el.append(div)})}
 function v94Render(){let t=v94Today(),idx=v94Dates.indexOf(t),before=t<v94Dates[0],after=t>v94Dates[20],active=new Set(v94Data.entries.filter(r=>!r.preview).map(r=>r.date));v94$('v94Status').textContent=before?'Começa em 14/12 · Prévia disponível':after?'21/21 · Desafio encerrado':`Dia ${idx+1} de 21 · ${v94Fmt(t)}`;v94$('v94Progress').style.width=(before?0:after?100:(idx+1)*100/21)+'%';v94$('v94Count').textContent=v94Data.entries.filter(r=>!r.preview).length;v94$('v94Active').textContent=active.size;v94$('v94Remaining').textContent=before?21:after?0:21-idx;let h=v94$('v94Holiday');h.hidden=!['2026-12-24','2026-12-30'].includes(t);h.textContent=t==='2026-12-24'?'Ceia de Natal liberada. Aproveite sem compensações.':'Ceia de Ano Novo liberada. Aproveite sem compensações.';let list=[...v94Data.entries].reverse();v94RenderEntries(v94$('v94HomeFeed'),list.slice(0,4));v94RenderEntries(v94$('v94CommunityFeed'),[]);v94RenderEntries(v94$('v94DayFeed'),list.filter(r=>r.date===v94Selected));v94$('v94DayTitle').textContent='Dia '+(v94Dates.indexOf(v94Selected)+1)+' · '+v94Fmt(v94Selected);v94$('v94Rank').replaceChildren(v94Text('div',`${bb.profile.name||'Você'} · ${active.size} dias ativos · ${v94Data.entries.filter(r=>!r.preview).length} check-ins`,'v94-holiday'));v94Calendar();v94ChatRender();let daily=v94Data.entries.find(r=>r.date===(before?v94Selected:t)&&r.category==='Check-in diário'&&r.preview===before);v94$('v96HomeSummary').textContent=daily?'✓ Check-in registrado · '+v96Summary(daily.details):'Água · Alimentação · Treino · Cardio · Foto';}

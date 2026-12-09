@@ -1,11 +1,15 @@
 const scope = new URL(self.registration.scope);
 const family = 'bela-wellness-v103:' + scope.pathname + ':';
-const version = family + '639629f4a3f095048410';
+const version = family + '23e8bb44ed90a4be9429';
 const url = name => new URL(name, scope).href;
 const shell = url('index.html');
 const files = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'].map(url);
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(version).then(cache => cache.addAll(files.map(file => new Request(file, {credentials:'omit', cache:'reload'})))));
+  event.waitUntil((async () => {
+    const cache = await caches.open(version);
+    await cache.addAll(files.map(file => new Request(file, {credentials:'omit', cache:'reload'})));
+    await self.skipWaiting();
+  })());
 });
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {

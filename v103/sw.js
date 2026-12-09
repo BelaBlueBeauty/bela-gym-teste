@@ -1,6 +1,6 @@
 const scope = new URL(self.registration.scope);
 const family = 'bela-wellness-v103:' + scope.pathname + ':';
-const version = family + '0d3d4be6344d8d65bd61';
+const version = family + '639629f4a3f095048410';
 const url = name => new URL(name, scope).href;
 const shell = url('index.html');
 const files = ['index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'].map(url);
